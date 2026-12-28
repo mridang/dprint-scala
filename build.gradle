@@ -42,7 +42,31 @@ sourceSets {
 }
 
 configurations {
-    teavm
+    teavm {
+        // teavm-cli needs the class library at run time, from teavmClasslibWithoutStandIns below.
+        exclude group: 'org.teavm', module: 'teavm-classlib'
+    }
+    teavmClasslib
+}
+
+// wasm.gradle puts TeaVM's jars on the TeaVM class path before the application's classes, so the
+// upstream class library shadows the stand-ins in src/main/java: TeaVM uses the first class it finds.
+// The stand-ins are therefore taken out of a copy of the class library, which TeaVM then uses in
+// their place. For example, the upstream CharBuffer.charAt reads the absolute index, where the JDK
+// reads the index relative to the position, and scalafmt's comment formatting depends on the JDK.
+def standInClasses = fileTree('src/main/java/org/teavm') { include '**/*.java' }.files.collect { f ->
+    file('src/main/java').toPath().relativize(f.toPath()).toString().replace('\\', '/') - '.java'
+}
+
+tasks.register('teavmClasslibWithoutStandIns', Jar) {
+    archiveFileName = 'teavm-classlib-without-stand-ins.jar'
+    destinationDirectory = layout.buildDirectory.dir('teavm-classlib')
+    from({ configurations.teavmClasslib.collect { zipTree(it) } }) {
+        standInClasses.each { name ->
+            exclude "${name}.class"
+            exclude "${name}\$*.class"
+        }
+    }
 }
 
 javadoc {
@@ -58,6 +82,7 @@ javadoc {
 spotbugs {
 	effort = Effort.MAX
 	showProgress = true
+	excludeFilter = file("gradle/config/spotbugs/exclude.xml")
 }
 
 tasks.withType(SpotBugsTask).configureEach { task ->
@@ -173,7 +198,18 @@ dependencies {
     compileOnly group: 'org.jspecify', name: 'jspecify', version: '1.0.0'
     compileOnly group: 'org.teavm', name: 'teavm-interop', version: teavmVersion
     teavm group: 'org.teavm', name: 'teavm-cli', version: teavmVersion
-    teavm group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion
+    teavmClasslib(group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion) {
+        transitive = false
+    }
+    teavm files(tasks.named('teavmClasslibWithoutStandIns'))
+    // The run-time dependencies of teavm-classlib, which the exclusion above would otherwise drop.
+    teavm group: 'org.teavm', name: 'teavm-platform', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-jso-apis', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-jso-impl', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-metaprogramming-impl', version: teavmVersion
+    teavm group: 'commons-io', name: 'commons-io', version: '2.18.0'
+    teavm group: 'com.jcraft', name: 'jzlib', version: '1.1.3'
+    teavm group: 'joda-time', name: 'joda-time', version: '2.12.2'
     teavmPluginImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
     testImplementation sourceSets.teavmPlugin.output
     testImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
@@ -211,9 +247,11 @@ tasks.named('compileJava') {
     dependsOn 'generateVersion'
 }
 
-// Each release changes the version constant, which is not a change to the documented API.
+// Each release changes the version constant, which is not a change to the documented API. The
+// stand-ins for TeaVM's class library under org/teavm are internal, and are not documented.
 tasks.named('javadoc') {
     exclude '**/PluginVersion.java'
+    exclude 'org/teavm/**'
 }
 
 tasks.named('test') {

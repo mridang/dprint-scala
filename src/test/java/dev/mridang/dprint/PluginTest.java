@@ -119,10 +119,7 @@ class PluginTest {
     if (expected.equals(source)) {
       assertEquals(0, result, () -> "changed by the plugin: " + formatted() + "\n" + source);
     } else {
-      assertEquals(
-          1,
-          result,
-          () -> "rejected by the plugin: " + errorText() + "\n" + source);
+      assertEquals(1, result, () -> "rejected by the plugin: " + errorText() + "\n" + source);
       assertEquals(expected, formatted(), () -> "input:\n" + source);
     }
   }
