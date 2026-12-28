@@ -8,11 +8,11 @@ plugins {
 	id "pmd"
 	id "checkstyle"
     id 'maven-publish'
-    id 'com.diffplug.spotless' version '7.0.2'
-    id "net.ltgt.errorprone" version "4.1.0"
-	id "net.ltgt.nullaway" version "2.2.0"
-    id "com.github.spotbugs" version "6.1.3"
-    id "de.undercouch.download" version "5.6.0"
+    id 'com.diffplug.spotless' version '8.12.0'
+    id "net.ltgt.errorprone" version "5.2.0"
+	id "net.ltgt.nullaway" version "3.3.0"
+    id "com.github.spotbugs" version "6.5.15"
+    id "de.undercouch.download" version "5.7.0"
 }
 
 group = 'dev.mridang'
@@ -185,17 +185,17 @@ spotless {
 
 dependencies {
     implementation group: 'org.scalameta', name: 'scalafmt-core_2.13', version: scalafmtVersion
-    checkstyle group: 'com.puppycrawl.tools', name: 'checkstyle', version: '10.23.1'
-    errorprone group: 'com.uber.nullaway', name: 'nullaway', version: '0.12.2'
-    errorprone group: 'com.google.errorprone', name: 'error_prone_core', version: '2.36.0'
-    spotbugsPlugins group: 'com.h3xstream.findsecbugs', name: 'findsecbugs-plugin', version: '1.13.0'
-    spotbugs group: 'com.github.spotbugs', name: 'spotbugs', version: '4.8.6'
-    jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.12'
-    jacocoAnt group: 'org.jacoco', name: 'org.jacoco.ant', version: '0.8.12'
+    checkstyle group: 'com.puppycrawl.tools', name: 'checkstyle', version: '14.5.0'
+    errorprone group: 'com.uber.nullaway', name: 'nullaway', version: '0.14.4'
+    errorprone group: 'com.google.errorprone', name: 'error_prone_core', version: '2.54.0'
+    spotbugsPlugins group: 'com.h3xstream.findsecbugs', name: 'findsecbugs-plugin', version: '1.14.0'
+    spotbugs group: 'com.github.spotbugs', name: 'spotbugs', version: '4.10.5'
+    jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.16'
+    jacocoAnt group: 'org.jacoco', name: 'org.jacoco.ant', version: '0.8.16'
     // The stand-ins under src/main/java extend and call TeaVM's own class library.
     compileOnly group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion
     compileOnly group: 'org.teavm', name: 'teavm-core', version: teavmVersion
-    compileOnly group: 'org.jspecify', name: 'jspecify', version: '1.0.0'
+    compileOnly group: 'org.jspecify', name: 'jspecify', version: '1.0.1'
     compileOnly group: 'org.teavm', name: 'teavm-interop', version: teavmVersion
     teavm group: 'org.teavm', name: 'teavm-cli', version: teavmVersion
     teavmClasslib(group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion) {
@@ -207,15 +207,15 @@ dependencies {
     teavm group: 'org.teavm', name: 'teavm-jso-apis', version: teavmVersion
     teavm group: 'org.teavm', name: 'teavm-jso-impl', version: teavmVersion
     teavm group: 'org.teavm', name: 'teavm-metaprogramming-impl', version: teavmVersion
-    teavm group: 'commons-io', name: 'commons-io', version: '2.18.0'
+    teavm group: 'commons-io', name: 'commons-io', version: '2.22.0'
     teavm group: 'com.jcraft', name: 'jzlib', version: '1.1.3'
-    teavm group: 'joda-time', name: 'joda-time', version: '2.12.2'
+    teavm group: 'joda-time', name: 'joda-time', version: '2.15.2'
     teavmPluginImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
     testImplementation sourceSets.teavmPlugin.output
     testImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
-    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '5.11.4'
-    testImplementation group: 'com.dylibso.chicory', name: 'runtime', version: '1.5.1'
-    testImplementation group: 'com.dylibso.chicory', name: 'compiler', version: '1.5.1'
+    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '6.1.3'
+    testImplementation group: 'com.dylibso.chicory', name: 'runtime', version: '1.7.5'
+    testImplementation group: 'com.dylibso.chicory', name: 'compiler', version: '1.7.5'
     testRuntimeOnly group: 'org.junit.platform', name: 'junit-platform-launcher'
 }
 
