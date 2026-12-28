@@ -12,7 +12,7 @@ Add the plugin to your dprint configuration.
 {
   "$schema": "https://dprint.dev/schemas/v0.json",
   "plugins": [
-    "https://github.com/mridang/dprint-scala/releases/download/v0.0.0/scala.wasm"
+    "https://github.com/mridang/dprint-scala/releases/download/v1.0.0/scala.wasm"
   ],
   "includes": ["**/*.{scala,sbt,sc}"]
 }
