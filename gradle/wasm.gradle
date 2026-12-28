@@ -1,0 +1,185 @@
+// Compiles the plugin to the WebAssembly file that dprint loads, named after the language. The build
+// script that applies this sets ext.teavmExecutable, ext.teavmExtraClasses, ext.teavmDependencies and
+// ext.downloadType, because an applied script cannot name the classes of the build's plugins.
+
+// Binaryen is pinned and kept in the Gradle user home, so repeat builds reuse it from the cache.
+def binaryenVersion = '132'
+def binaryenPlatform = org.gradle.internal.os.OperatingSystem.current().macOsX
+        ? (System.getProperty('os.arch') == 'aarch64' ? 'arm64-macos' : 'x86_64-macos')
+        : 'x86_64-linux'
+def binaryenHome = gradle.gradleUserHomeDir.toPath().resolve("binaryen/${binaryenVersion}-${binaryenPlatform}").toFile()
+def wasmFile = layout.buildDirectory.file("${rootProject.name - 'dprint-'}.wasm").get().asFile
+
+tasks.register('downloadBinaryen', downloadType) {
+    src "https://github.com/WebAssembly/binaryen/releases/download/version_${binaryenVersion}/binaryen-version_${binaryenVersion}-${binaryenPlatform}.tar.gz"
+    dest new File(binaryenHome, 'binaryen.tar.gz')
+    overwrite false
+}
+
+tasks.register('extractBinaryen', Copy) {
+    dependsOn 'downloadBinaryen'
+    from { tarTree(resources.gzip(new File(binaryenHome, 'binaryen.tar.gz'))) }
+    into new File(binaryenHome, 'dist')
+    eachFile { it.path = it.path.substring(it.path.indexOf('/') + 1) }
+    includeEmptyDirs = false
+}
+
+def binaryen = { String tool -> new File(binaryenHome, "dist/bin/${tool}").path }
+
+// TeaVM's WasmClassGenerator gives an empty vtable slot the index -1, which is written into the
+// module as a function index of its own. Starting at 0 instead makes those slots zero-filled, so
+// that --zero-filled-memory can pack them away. The file is taken from the TeaVM sources, patched
+// with a one-line change, and compiled ahead of TeaVM on its class path. The build fails if the
+// line is not found, so a TeaVM upgrade cannot silently drop the patch.
+def teavmCoreVersion = '0.12.3'
+def teavmPatchPath = 'org/teavm/backend/wasm/generate/WasmClassGenerator.java'
+def teavmPatchFrom = 'int methodIndex = -1;'
+def teavmPatchTo = 'int methodIndex = 0;'
+def teavmPatchSrcDir = layout.buildDirectory.dir('teavm-patch/src')
+def teavmPatchClasses = layout.buildDirectory.dir('teavm-patch/classes')
+
+configurations {
+    teavmSources
+    teavmCore
+}
+
+dependencies {
+    teavmSources("org.teavm:teavm-core:${teavmCoreVersion}:sources") {
+        transitive = false
+    }
+    teavmCore "org.teavm:teavm-core:${teavmCoreVersion}"
+}
+
+tasks.register('teavmPatchSource') {
+    def sourcesJar = configurations.teavmSources
+    inputs.files(sourcesJar)
+    inputs.property('from', teavmPatchFrom)
+    inputs.property('to', teavmPatchTo)
+    outputs.dir(teavmPatchSrcDir)
+    doLast {
+        def out = teavmPatchSrcDir.get().asFile
+        out.deleteDir()
+        def original = zipTree(sourcesJar.singleFile).matching { include teavmPatchPath }.singleFile.getText('UTF-8')
+        def occurrences = original.count(teavmPatchFrom)
+        if (occurrences != 1) {
+            throw new GradleException("Expected one '${teavmPatchFrom}' in ${teavmPatchPath} of TeaVM ${teavmCoreVersion}, found ${occurrences}")
+        }
+        def target = new File(out, teavmPatchPath)
+        target.parentFile.mkdirs()
+        // TeaVM's build relocates hppc from com.carrotsearch to org.teavm, so the sources are rewritten to match the jars.
+        def relocated = original.replace('import com.carrotsearch.hppc.', 'import org.teavm.hppc.')
+        target.setText(relocated.replace(teavmPatchFrom, teavmPatchTo), 'UTF-8')
+    }
+}
+
+tasks.register('compileTeavmPatch', JavaCompile) {
+    dependsOn 'teavmPatchSource'
+    source teavmPatchSrcDir
+    classpath = configurations.teavm + configurations.teavmCore
+    destinationDir = teavmPatchClasses.get().asFile
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    options.encoding = 'UTF-8'
+    options.errorprone.enabled = false
+}
+
+tasks.register('teavmWasm', Exec) {
+    def out = layout.buildDirectory.dir('teavm').get().asFile
+    def application = files(sourceSets.teavmPlugin.output, teavmExtraClasses, sourceSets.main.runtimeClasspath
+            .filter { it.exists() && !it.name.startsWith('teavm') })
+    dependsOn(['classes', 'teavmPluginClasses', 'compileTeavmPatch'] + teavmDependencies)
+    inputs.files(application)
+    inputs.files(configurations.teavm)
+    inputs.dir(teavmPatchClasses)
+    outputs.dir(out)
+    doFirst {
+        out.deleteDir()
+        out.mkdirs()
+    }
+    executable = teavmExecutable
+    argumentProviders.add({
+        ['-cp', ([teavmPatchClasses.get().asFile] + configurations.teavm.files + application.files).collect { it.path }.join(':'),
+         'org.teavm.cli.TeaVMRunner', '-t', 'wasm', '-m', '-O', '2', '--strict',
+         '--min-heap', '768', '--max-heap', '1536',
+         '-d', out.path, '-f', 'plugin.wasm', 'dev.mridang.dprint.Plugin']
+    } as CommandLineArgumentProvider)
+}
+
+// dprint's host supplies only its own imports, so the TeaVM imports (log, clock) are removed.
+tasks.register('stripImports', Exec) {
+    dependsOn 'extractBinaryen'
+    dependsOn 'teavmWasm'
+    def input = layout.buildDirectory.file('teavm/plugin.wasm').get().asFile
+    def output = layout.buildDirectory.file('teavm/stripped.wasm').get().asFile
+    inputs.file(input)
+    outputs.file(output)
+    commandLine binaryen('wasm-opt'), '--remove-imports', '-all', '-o', output.path, input.path
+}
+
+tasks.register('disassemble', Exec) {
+    dependsOn 'extractBinaryen'
+    dependsOn 'stripImports'
+    def input = layout.buildDirectory.file('teavm/stripped.wasm').get().asFile
+    def output = layout.buildDirectory.file('teavm/stripped.wat').get().asFile
+    inputs.file(input)
+    outputs.file(output)
+    commandLine binaryen('wasm-dis'), '-all', input.path, '-o', output.path
+}
+
+// TeaVM's _start export sets up the heap. It is chained into the start section of the module and
+// its export is removed, because dprint refuses a WASI command.
+tasks.register('chainStart', JavaExec) {
+    dependsOn 'disassemble'
+    def input = layout.buildDirectory.file('teavm/stripped.wat').get().asFile
+    def output = layout.buildDirectory.file('teavm/chained.wat').get().asFile
+    inputs.file(input)
+    outputs.file(output)
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    classpath = sourceSets.chainStart.runtimeClasspath
+    mainClass = 'ChainStart'
+    args input.path, output.path
+}
+
+tasks.register('assembleWasm', Exec) {
+    dependsOn 'extractBinaryen'
+    dependsOn 'chainStart'
+    def input = layout.buildDirectory.file('teavm/chained.wat').get().asFile
+    def output = layout.buildDirectory.file('teavm/assembled.wasm').get().asFile
+    inputs.file(input)
+    outputs.file(output)
+    commandLine binaryen('wasm-as'), '-all', input.path, '-o', output.path
+}
+
+// The released file is optimised after assembly: -Oz with zero-filled memory and memory packing.
+// merge-similar-functions is skipped: its output types a function reference as non-null where the
+// module expects a nullable one, which Chicory's compiler, used by the tests, rejects. The module is
+// valid WebAssembly, and skipping the pass costs about 4.5 % of the size.
+tasks.register('wasm', Exec) {
+    dependsOn 'extractBinaryen'
+    dependsOn 'assembleWasm'
+    def input = layout.buildDirectory.file('teavm/assembled.wasm').get().asFile
+    inputs.file(input)
+    outputs.file(wasmFile)
+    commandLine binaryen('wasm-opt'), '-Oz', '--skip-pass=merge-similar-functions', '--zero-filled-memory', '--memory-packing', '-all', input.path, '-o', wasmFile.path
+}
+
+tasks.named('assemble') {
+    dependsOn 'wasm'
+}
+
+tasks.named('test') {
+    dependsOn 'wasm'
+    systemProperty 'plugin.wasm', wasmFile.path
+    maxHeapSize = '3g'
+}
+
+['checkstyleChainStart', 'pmdChainStart', 'spotbugsChainStart'].each { name ->
+    tasks.matching { it.name == name }.configureEach { enabled = false }
+}
+
+tasks.named('compileChainStartJava') {
+    options.errorprone.enabled = false
+}

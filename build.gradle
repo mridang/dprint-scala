@@ -1,0 +1,231 @@
+import com.github.spotbugs.snom.Effort
+import com.github.spotbugs.snom.SpotBugsTask
+import org.apache.tools.ant.filters.ReplaceTokens
+
+plugins {
+    id "java"
+    id "jacoco"
+	id "pmd"
+	id "checkstyle"
+    id 'maven-publish'
+    id 'com.diffplug.spotless' version '7.0.2'
+    id "net.ltgt.errorprone" version "4.1.0"
+	id "net.ltgt.nullaway" version "2.2.0"
+    id "com.github.spotbugs" version "6.1.3"
+    id "de.undercouch.download" version "5.6.0"
+}
+
+group = 'dev.mridang'
+version = project.findProperty("version") ?: "0.0.0"
+
+repositories {
+    mavenCentral()
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+// scalafmt comes from Maven Central, compiled for the JVM. TeaVM compiles it to WebAssembly, with the
+// few classes that WebAssembly cannot run replaced by classes of the same name in src/main/java.
+def scalafmtVersion = '3.11.5'
+def teavmVersion = '0.12.3'
+
+sourceSets {
+    teavmPlugin
+    chainStart
+    main {
+        java.srcDir(layout.buildDirectory.dir('generated/version'))
+    }
+}
+
+configurations {
+    teavm
+}
+
+javadoc {
+	destinationDir = file("$buildDir/docs")
+	options.encoding = 'UTF-8'
+	options.addBooleanOption('Xwerror', true)
+	options.addBooleanOption('Xdoclint:all', true)
+}
+
+// Configuration for the Spotbugs plugin. It seems that it isn't possible to define
+// the output report formats here and those seem to be defined on the individual
+// task level.
+spotbugs {
+	effort = Effort.MAX
+	showProgress = true
+}
+
+tasks.withType(SpotBugsTask).configureEach { task ->
+	task.reports {
+		sarif {
+			required = true
+		}
+		xml {
+			required = true
+		}
+		html {
+			required = true
+		}
+	}
+}
+
+// Configuration for the Checkstyle plugin. It seems that it isn't possible to define
+// the output report formats here and those seem to be defined on the individual
+// task level.
+checkstyle {
+	config = rootProject.resources.text.fromFile("gradle/config/checkstyle/google_checks.xml")
+}
+
+tasks.withType(Checkstyle).configureEach { task ->
+	task.enabled = true
+	task.reports {
+		sarif {
+			required = true
+		}
+		xml {
+			required = true
+		}
+		html {
+			required = true
+		}
+	}
+}
+
+//// Configuration for the nullaway extension. The rest of the parameters must be
+//// specified on the java-compile tasks. The only option that be specified here
+//// is the name of the root package to be analysed.
+nullaway {
+	annotatedPackages.add("dev.mridang")
+}
+
+// Configuration for the Jacoco plugin. It seems that it isn't possible to define
+// the output report formats here and those seem to be defined on the individual
+// task level.
+jacoco {
+
+}
+
+// We only need the XML report so that the CI tools can parse it. The HTML isn't needed.
+jacocoTestReport {
+	reports {
+		csv {
+			required = true
+			destination = file("$buildDir/reports/jacoco/test/jacoco.csv")
+		}
+		xml {
+			required = true
+			destination = file("$buildDir/reports/jacoco/test/jacoco.xml")
+		}
+		html {
+			required = true
+		}
+	}
+}
+
+test {
+	useJUnitPlatform()
+	testLogging {
+		events "passed", "skipped", "failed"
+	}
+	reports {
+		junitXml {
+			required = true
+			destination = file("$buildDir/reports/tests/test")
+		}
+		html {
+			required = true
+		}
+	}
+	systemProperty 'java.awt.headless', 'true'
+	maxParallelForks = (int) (Runtime.runtime.availableProcessors() / 2 + 1)
+	finalizedBy jacocoTestReport // report is always generated after tests run
+}
+
+jacocoTestReport {
+	dependsOn test // tests are required to run before generating the report
+}
+
+spotless {
+	java {
+		target '**/*.java'
+		targetExclude 'build/**/*'
+		googleJavaFormat()
+	}
+}
+
+dependencies {
+    implementation group: 'org.scalameta', name: 'scalafmt-core_2.13', version: scalafmtVersion
+    checkstyle group: 'com.puppycrawl.tools', name: 'checkstyle', version: '10.23.1'
+    errorprone group: 'com.uber.nullaway', name: 'nullaway', version: '0.12.2'
+    errorprone group: 'com.google.errorprone', name: 'error_prone_core', version: '2.36.0'
+    spotbugsPlugins group: 'com.h3xstream.findsecbugs', name: 'findsecbugs-plugin', version: '1.13.0'
+    spotbugs group: 'com.github.spotbugs', name: 'spotbugs', version: '4.8.6'
+    jacocoAgent group: 'org.jacoco', name: 'org.jacoco.agent', version: '0.8.12'
+    jacocoAnt group: 'org.jacoco', name: 'org.jacoco.ant', version: '0.8.12'
+    // The stand-ins under src/main/java extend and call TeaVM's own class library.
+    compileOnly group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion
+    compileOnly group: 'org.teavm', name: 'teavm-core', version: teavmVersion
+    compileOnly group: 'org.jspecify', name: 'jspecify', version: '1.0.0'
+    compileOnly group: 'org.teavm', name: 'teavm-interop', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-cli', version: teavmVersion
+    teavm group: 'org.teavm', name: 'teavm-classlib', version: teavmVersion
+    teavmPluginImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
+    testImplementation sourceSets.teavmPlugin.output
+    testImplementation group: 'org.teavm', name: 'teavm-core', version: teavmVersion
+    testImplementation group: 'org.junit.jupiter', name: 'junit-jupiter', version: '5.11.4'
+    testImplementation group: 'com.dylibso.chicory', name: 'runtime', version: '1.5.1'
+    testImplementation group: 'com.dylibso.chicory', name: 'compiler', version: '1.5.1'
+    testRuntimeOnly group: 'org.junit.platform', name: 'junit-platform-launcher'
+}
+
+// scalafmt's own test cases, which the tests format with both the module and the released scalafmt.
+tasks.register('downloadScalafmtCases', Download) {
+    src "https://github.com/scalameta/scalafmt/archive/refs/tags/v${scalafmtVersion}.tar.gz"
+    dest layout.buildDirectory.file("scalafmt-${scalafmtVersion}.tar.gz")
+    overwrite false
+}
+
+tasks.register('scalafmtCases', Sync) {
+    dependsOn 'downloadScalafmtCases'
+    from { tarTree(resources.gzip(layout.buildDirectory.file("scalafmt-${scalafmtVersion}.tar.gz"))) }
+    into layout.buildDirectory.dir('scalafmt-cases')
+    include '*/scalafmt-tests/shared/src/test/resources/**/*.stat'
+    include '*/scalafmt-tests/shared/src/test/resources/**/*.source'
+    includeEmptyDirs = false
+    eachFile { it.path = it.path.substring(it.path.indexOf('/resources/') + '/resources/'.length()) }
+}
+
+tasks.register('generateVersion', Copy) {
+    from 'src/templates/java'
+    into layout.buildDirectory.dir('generated/version')
+    inputs.property('version', project.version.toString())
+    filter(ReplaceTokens, tokens: [version: project.version.toString()])
+}
+
+tasks.named('compileJava') {
+    dependsOn 'generateVersion'
+}
+
+// Each release changes the version constant, which is not a change to the documented API.
+tasks.named('javadoc') {
+    exclude '**/PluginVersion.java'
+}
+
+tasks.named('test') {
+    dependsOn 'scalafmtCases'
+    systemProperty 'scalafmt.cases', layout.buildDirectory.dir('scalafmt-cases').get().asFile.path
+}
+
+ext.teavmExecutable = javaToolchains.launcherFor {
+    languageVersion = JavaLanguageVersion.of(21)
+}.get().executablePath.asFile.path
+ext.teavmExtraClasses = files()
+ext.teavmDependencies = []
+
+ext.downloadType = Download
+apply from: 'gradle/wasm.gradle'
